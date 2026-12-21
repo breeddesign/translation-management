@@ -1,4 +1,4 @@
-<li data-tree-item data-name="{{name}}">
+<li data-tree-item data-id="{{id}}" data-name="{{name}}">
   <div class="group flex items-center gap-1 px-2 py-1.5 rounded-md text-sm cursor-pointer hover:bg-gray-200 transition-colors"
     hx-get="/folders/{{id}}" hx-target="#folder-content" hx-swap="innerHTML" hx-push-url="true">
     {{#if children.length}}

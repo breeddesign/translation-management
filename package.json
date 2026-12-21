@@ -1,6 +1,6 @@
 {
   "name": "heygen-proofreader",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Batch-Video-Übersetzung und Proofread-Management für die HeyGen API",
   "author": "Tobias <tb@breed.design>",
   "type": "module",

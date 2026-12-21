@@ -11,23 +11,47 @@ const headers = {
 
 // ── Generic request helper ──────────────────────────────────
 
+/** Fehlerantwort der HeyGen-API; `status` erlaubt z. B. die Behandlung von 404. */
+export class HeyGenApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "HeyGenApiError";
+  }
+}
+
+const MAX_RATE_LIMIT_RETRIES = 3;
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown
 ): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
 
-  if (!res.ok) {
+    if (res.ok) return res.json() as Promise<T>;
+
     const text = await res.text();
-    throw new Error(`HeyGen API ${method} ${path} → ${res.status}: ${text}`);
-  }
 
-  return res.json() as Promise<T>;
+    // Lesende Aufrufe bei Rate-Limit wiederholen; schreibende übernehmen die Jobs
+    if (res.status === 429 && method === "GET" && attempt < MAX_RATE_LIMIT_RETRIES) {
+      const retryAfter = Number(res.headers.get("retry-after")) || 2 ** attempt;
+      await new Promise((r) => setTimeout(r, Math.min(retryAfter, 30) * 1000));
+      continue;
+    }
+
+    throw new HeyGenApiError(
+      res.status,
+      `HeyGen API ${method} ${path} → ${res.status}: ${text}`
+    );
+  }
 }
 
 // ── Types ───────────────────────────────────────────────────
@@ -97,144 +121,48 @@ export interface VideoTranslationDetail {
   failure_message: string | null;
 }
 
-export interface FolderResult {
-  id: string;
+export interface HeyGenFolder {
+  folder_id: string;
   name: string;
-  parent_id: string | null;
-  project_type: string;
-  is_trash?: boolean;
-  direct_children_count?: number;
-  created_ts?: number;
-  updated_ts?: number;
+  /** Fehlt bei Ordnern auf der obersten Ebene. */
+  parent_id?: string | null;
+  type: "mixed" | "video" | "video_translate" | "asset";
+  is_trash: boolean;
+  created_at: number;
+  updated_at: number;
+  creator_username?: string | null;
 }
 
-// ── Folders (v1, unchanged) ─────────────────────────────────
+// ── Folders ─────────────────────────────────────────────────
+// v3 kann Ordner nur anlegen und einzeln abrufen, nicht auflisten.
+// Den Ordnerbaum baut services/folders.ts daraus zusammen.
 
-export async function createFolder(
-  name: string,
-  projectType: string = "video_translate",
-  parentId?: string
-) {
-  const body: Record<string, string> = { name, project_type: projectType };
-  if (parentId) body.parent_id = parentId;
-  const res = await request<HeyGenResponse<FolderResult>>("POST", "/v1/folders/create", body);
-  invalidateFolderCache();
-  return res;
+export async function createFolder(params: {
+  name: string;
+  parent_id?: string;
+  type?: "mixed" | "video" | "video_translate";
+}): Promise<HeyGenFolder> {
+  const res = await request<HeyGenResponse<HeyGenFolder>>("POST", "/v3/folders", params);
+  return res.data;
 }
 
-// GET /v1/folders liefert nur die Ordner EINER Ebene (Root ohne parent_id,
-// Kinder nur mit ?parent_id=). Für den kompletten Baum wird rekursiv geladen
-// und das Ergebnis gecacht, um die vielen Einzel-Requests zu amortisieren.
-const FOLDER_CACHE_TTL_MS = 5 * 60_000;
-let folderCache: { folders: FolderResult[]; at: number } | null = null;
-
-export function invalidateFolderCache() {
-  folderCache = null;
-}
-
-async function fetchFolderLevel(parentId?: string): Promise<FolderResult[]> {
-  const folders: FolderResult[] = [];
-  let token: string | null = null;
-
-  do {
-    const qs = new URLSearchParams({ limit: "100" });
-    if (parentId) qs.set("parent_id", parentId);
-    if (token) qs.set("token", token);
-    const res: HeyGenResponse<{ folders: FolderResult[]; token: string | null; total: number }> =
-      await request("GET", `/v1/folders?${qs}`);
-    folders.push(...(res.data.folders ?? []));
-    token = res.data.token || null;
-  } while (token);
-
-  return folders;
-}
-
-const FOLDER_FETCH_CONCURRENCY = 8;
-
-/** Kompletten Ordnerbaum einlesen (Breitensuche, ebenenweise parallel). */
-async function loadFolderTree(): Promise<FolderResult[]> {
-  const all: FolderResult[] = [];
-  const seen = new Set<string>();
-  let level: Array<string | undefined> = [undefined];
-
-  // Sicherheits-Cap gegen Endlosschleifen/-strukturen
-  while (level.length > 0 && all.length < 2000) {
-    const next: string[] = [];
-
-    for (let i = 0; i < level.length; i += FOLDER_FETCH_CONCURRENCY) {
-      const batch = level.slice(i, i + FOLDER_FETCH_CONCURRENCY);
-      const results = await Promise.all(
-        batch.map((parentId) =>
-          fetchFolderLevel(parentId).catch((err) => {
-            console.warn(`Ordner-Ebene ${parentId ?? "root"} nicht ladbar:`, err);
-            return [] as FolderResult[];
-          })
-        )
-      );
-
-      for (const folders of results) {
-        for (const f of folders) {
-          if (seen.has(f.id)) continue;
-          seen.add(f.id);
-          if (f.is_trash) continue;
-          all.push(f);
-          // direct_children_count zählt auch Videos — eine Kind-Abfrage zu
-          // viel ist harmlos (liefert dann einfach 0 Ordner)
-          if ((f.direct_children_count ?? 0) > 0) next.push(f.id);
-        }
-      }
-    }
-
-    level = next;
-  }
-
-  return all;
-}
-
-let folderRefresh: Promise<FolderResult[]> | null = null;
-
-function refreshFolders(): Promise<FolderResult[]> {
-  // Parallele Aufrufe teilen sich denselben Ladevorgang
-  folderRefresh ??= loadFolderTree()
-    .then((folders) => {
-      folderCache = { folders, at: Date.now() };
-      return folders;
-    })
-    .finally(() => {
-      folderRefresh = null;
-    });
-  return folderRefresh;
-}
-
-/**
- * Kompletten Ordnerbaum laden (rekursiv über parent_id, ohne Trash).
- * Abgelaufener Cache wird sofort ausgeliefert und im Hintergrund erneuert,
- * damit kein Seitenaufruf auf den vollständigen Baum warten muss.
- */
-export async function listFolders(forceRefresh = false) {
-  if (!forceRefresh && folderCache) {
-    if (Date.now() - folderCache.at >= FOLDER_CACHE_TTL_MS) {
-      refreshFolders().catch((err) => console.warn("Ordner-Refresh fehlgeschlagen:", err));
-    }
-    return { data: { folders: folderCache.folders } };
-  }
-
-  const folders = await refreshFolders();
-  return { data: { folders } };
-}
-
-/** Ordnerbaum beim Start vorwärmen (Fehler sind unkritisch). */
-export function warmFolderCache(): void {
-  refreshFolders().catch((err) => console.warn("Ordner-Vorwärmen fehlgeschlagen:", err));
+export async function getFolder(folderId: string): Promise<HeyGenFolder> {
+  const res = await request<HeyGenResponse<HeyGenFolder>>(
+    "GET",
+    `/v3/folders/${encodeURIComponent(folderId)}`
+  );
+  return res.data;
 }
 
 // ── Languages ───────────────────────────────────────────────
 
-export async function listSupportedLanguages() {
-  return request<HeyGenResponse<{ languages: string[] }>>(
-    "GET",
-    `${V3}/languages`
-  );
+/** Zielsprachen, die der aktuelle Tarif nutzen kann (sonst alle unterstützten). */
+export async function listSupportedLanguages(): Promise<string[]> {
+  const res = await request<
+    HeyGenResponse<{ languages: string[]; available_on_current_plan?: string[] | null }>
+  >("GET", `${V3}/languages`);
+  const { languages, available_on_current_plan: available } = res.data;
+  return available?.length ? available : languages;
 }
 
 // ── Translate (direct, without proofread) ───────────────────
@@ -244,7 +172,7 @@ export async function createVideoTranslation(params: {
   title: string;
   output_languages: string[];
   mode?: TranslationMode;
-  speaker_num?: number | "auto";
+  speaker_num?: number;
   translate_audio_only?: boolean;
   enable_dynamic_duration?: boolean;
   disable_music_track?: boolean;

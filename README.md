@@ -217,6 +217,10 @@ projects
                 storage_key (Video), vtt_storage_key, srt_storage_key
 ```
 
+`heygen_folders` (id, name, parent_id, is_trash) ist ein lokaler Index der HeyGen-Ordner — siehe
+[HeyGen v3 API — Hinweise](#heygen-v3-api--hinweise). Bestehende Server-Installationen legen die Tabelle
+mit `pnpm run db:migrate` an, die Desktop-App beim Start.
+
 ## Status-Maschine
 
 ```
@@ -237,7 +241,13 @@ Der Workflow im UI ist dann: Projekt anlegen → Video-URLs einfügen → "Proof
 
 ## HeyGen v3 API — Hinweise
 
-- Endpunkte: `POST/GET /v3/video-translations`, `.../proofreads` (create/status/srt/generate), `.../{id}/caption?format=srt|vtt`
+- v1/v2 sind seit dem 31.10.2026 abgeschaltet (`410 Gone`); die App nutzt ausschließlich v3
+- Endpunkte: `POST/GET /v3/video-translations`, `.../proofreads` (create/status/srt/generate), `/v3/videos`, `/v3/folders`, `/v3/assets`
+- **Ordner:** v3 kann sie nur anlegen (`POST /v3/folders`) und einzeln abrufen (`GET /v3/folders/{id}`), nicht auflisten.
+  `src/services/folders.ts` baut den Baum deshalb aus den `folder_id`s aller Videos samt Elternordnern auf und
+  speichert ihn in `heygen_folders`. Vollständiger Abgleich beim Start und über den Aktualisieren-Knopf, danach
+  höchstens alle 5 Minuten ein kurzer Blick auf die neuesten Videos. In HeyGen angelegte Ordner ohne Videos
+  (auch in Unterordnern) sind über die API nicht auffindbar
 - `GET /v3/video-translations/{id}` liefert bei `completed` direkt `video_url`, `srt_caption_url` und `vtt_caption_url`
 - Captions werden in v3 **immer** generiert — das alte `captions`-Setting ist obsolet und wird ignoriert
 - Settings-Mapping: `mode: "fast"` → `speed`, `"quality"` → `precision`
