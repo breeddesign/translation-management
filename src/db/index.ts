@@ -100,6 +100,14 @@ export interface JobLogTable {
   created_at: Generated<Date>;
 }
 
+/** Lokaler Ordner-Index, weil HeyGen v3 Ordner nicht auflisten kann (services/folders.ts). */
+export interface HeygenFolderTable {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  is_trash: number;
+}
+
 /** Job-Queue des Desktop-Modus (nur SQLite; im Server-Modus übernimmt BullMQ). */
 export interface LocalJobTable {
   id: Generated<number>;
@@ -125,6 +133,7 @@ export interface Database {
   proofread_revisions: ProofreadRevisionTable;
   translated_videos: TranslatedVideoTable;
   job_log: JobLogTable;
+  heygen_folders: HeygenFolderTable;
   local_jobs: LocalJobTable;
 }
 

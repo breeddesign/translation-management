@@ -112,6 +112,13 @@ async function migrate() {
       payload JSON,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS heygen_folders (
+      id VARCHAR(255) PRIMARY KEY,
+      name VARCHAR(500) NOT NULL,
+      parent_id VARCHAR(255),
+      is_trash TINYINT(1) NOT NULL DEFAULT 0
+    );
   `;
 
   // Idempotente ALTERs für bestehende Installationen (v3-Asset-Spalten)

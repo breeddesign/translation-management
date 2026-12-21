@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { db, type ProjectSettings, parseSettings } from "../db/index.js";
 import { render, renderPartial } from "../lib/templates.js";
 import * as heygen from "../services/heygen.js";
+import { getFolderSyncState, listFolders, requestFolderSync } from "../services/folders.js";
 
 export const pages = new Hono();
 
@@ -61,8 +62,8 @@ function buildFolderTree(
 }
 
 async function loadFolderData() {
-  const [foldersRes, projects] = await Promise.all([
-    heygen.listFolders(),
+  const [folders, projects] = await Promise.all([
+    listFolders(),
     db.selectFrom("projects").select(["id", "name", "heygen_folder_id", "status"]).execute(),
   ]);
 
@@ -74,8 +75,8 @@ async function loadFolderData() {
     }
   }
 
-  const tree = buildFolderTree(foldersRes.data.folders, projectsByFolder);
-  return { tree, folders: foldersRes.data.folders, projects };
+  const tree = buildFolderTree(folders, projectsByFolder);
+  return { tree, folders, projects };
 }
 
 // ── Folder Browser (Home) ───────────────────────────────────
@@ -83,12 +84,27 @@ async function loadFolderData() {
 // Die Seite rendert sofort; der Ordnerbaum wird per HTMX nachgeladen
 pages.get("/", (c) => c.html(render("folder-browser", { selectedFolderId: null })));
 
-// Ordnerbaum (HTMX-Fragment) — der vollständige HeyGen-Baum braucht beim
-// ersten Laden einige Sekunden und darf die Seite nicht blockieren
+// Ordnerbaum (HTMX-Fragment) aus dem lokalen Index. Läuft gerade ein Abgleich
+// mit HeyGen, fragt das Fragment mit ?rev= nach und bekommt nur dann einen
+// neuen Baum, wenn sich etwas geändert hat. ?refresh=1 erzwingt den Abgleich.
 pages.get("/partials/folder-tree", async (c) => {
+  if (c.req.query("refresh")) requestFolderSync(true);
+
   try {
+    // Zustand vor dem Lesen festhalten: spätere Änderungen holt die nächste Abfrage
+    const before = getFolderSyncState();
+    if (before.syncing && c.req.query("rev") === String(before.revision)) {
+      return c.body(null, 204);
+    }
+
     const { tree } = await loadFolderData();
-    return c.html(renderPartial("partials/folder-tree", { tree }));
+    const { syncing, failed } = getFolderSyncState();
+    return c.html(renderPartial("partials/folder-tree", {
+      tree,
+      syncing,
+      failed: failed && !syncing,
+      revision: before.revision,
+    }));
   } catch (err) {
     console.warn("Ordnerbaum konnte nicht geladen werden:", err);
     return c.html(renderPartial("partials/folder-tree", { failed: true }));
@@ -145,11 +161,11 @@ pages.get("/search/videos", async (c) => {
   }
 
   try {
-    const [page, foldersRes] = await Promise.all([
+    const [page, folders] = await Promise.all([
       heygen.listVideos({ title: q, limit: 100 }),
-      heygen.listFolders(),
+      listFolders(),
     ]);
-    const folderNames = new Map(foldersRes.data.folders.map((f) => [f.id, f.name]));
+    const folderNames = new Map(folders.map((f) => [f.id, f.name]));
     const videos = (page.data ?? []).map((v) => mapHeygenVideo(v, folderNames));
 
     return c.html(renderPartial("partials/video-search-results", {
@@ -288,12 +304,8 @@ pages.get("/projects/new", async (c) => {
   let languages: string[] = FALLBACK_LANGUAGES;
 
   try {
-    const [foldersRes, langsRes] = await Promise.all([
-      heygen.listFolders(),
-      heygen.listSupportedLanguages(),
-    ]);
-    folders = foldersRes.data.folders.map((f) => ({ id: f.id, name: f.name }));
-    languages = langsRes.data.languages;
+    folders = await listFolders();
+    languages = await heygen.listSupportedLanguages();
   } catch (err) {
     console.warn("Could not load HeyGen data, using fallbacks:", err);
   }

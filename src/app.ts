@@ -11,7 +11,7 @@ import { api } from "./routes/api.js";
 import { pages } from "./routes/pages.js";
 import { createRedisConnection, createQueues, type Queues } from "./queue/index.js";
 import { getStorage, type StorageAdapter } from "./services/storage.js";
-import { warmFolderCache } from "./services/heygen.js";
+import { requestFolderSync } from "./services/folders.js";
 
 type AppEnv = {
   Variables: {
@@ -101,7 +101,7 @@ export function startWeb(port = config.port): Promise<WebHandle> {
   const storage = getStorage(); // validates config on startup
   const app = createApp(queues, storage);
 
-  warmFolderCache(); // Ordnerbaum im Hintergrund laden
+  requestFolderSync(); // Ordnerbaum im Hintergrund abgleichen
 
   return new Promise((resolve) => {
     const server = serve({ fetch: app.fetch, port }, (info) => {

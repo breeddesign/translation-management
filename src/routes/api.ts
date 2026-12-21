@@ -5,6 +5,7 @@ import { Readable } from "stream";
 import { srtToVtt } from "../lib/subtitles.js";
 import { db, type ProjectSettings, parseSettings } from "../db/index.js";
 import * as heygen from "../services/heygen.js";
+import { createFolder, listFolders } from "../services/folders.js";
 import { excelToSrt } from "../services/srt-excel.js";
 import { getStorage } from "../services/storage.js";
 import {
@@ -26,21 +27,18 @@ function getQueues(c: any): Queues {
 // ── HeyGen Init (folders + languages for project creation) ──
 
 api.get("/heygen/init", async (c) => {
-  const [foldersRes, langsRes] = await Promise.all([
-    heygen.listFolders(),
+  const [folders, languages] = await Promise.all([
+    listFolders(),
     heygen.listSupportedLanguages(),
   ]);
-  return c.json({
-    folders: foldersRes.data.folders,
-    languages: langsRes.data.languages,
-  });
+  return c.json({ folders, languages });
 });
 
 // ── Folders ─────────────────────────────────────────────────
 
 api.post("/folders", async (c) => {
   const body = await c.req.json<{ name: string; parent_id?: string }>();
-  await heygen.createFolder(body.name, "video_translate", body.parent_id);
+  await createFolder(body.name, body.parent_id);
   c.header("HX-Redirect", "/");
   return c.body(null, 204);
 });
@@ -82,8 +80,7 @@ api.post("/projects", async (c) => {
   if (heygenFolderId) {
     folderId = heygenFolderId;
   } else {
-    const folderResult = await heygen.createFolder(body.name as string, "video_translate");
-    folderId = folderResult.data.id;
+    folderId = (await createFolder(body.name as string)).id;
   }
 
   await db.insertInto("projects").values({

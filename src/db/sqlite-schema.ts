@@ -103,6 +103,14 @@ CREATE TABLE IF NOT EXISTS job_log (
   created_at TEXT NOT NULL DEFAULT (${NOW})
 );
 
+-- Lokaler Ordner-Index (HeyGen v3 kann Ordner nicht auflisten)
+CREATE TABLE IF NOT EXISTS heygen_folders (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  parent_id TEXT,
+  is_trash INTEGER NOT NULL DEFAULT 0
+);
+
 -- Job-Queue des Desktop-Modus (ersetzt Redis/BullMQ)
 CREATE TABLE IF NOT EXISTS local_jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

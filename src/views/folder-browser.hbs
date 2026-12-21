@@ -5,9 +5,13 @@
     <div class="p-4">
       <div class="flex items-center justify-between mb-3">
         <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide">Ordner</h2>
-        <button
-          onclick="document.getElementById('new-root-folder').classList.toggle('hidden')"
-          class="text-gray-400 hover:text-blue-600 leading-none" title="Neuen Ordner erstellen"><span class="material-symbols-rounded">create_new_folder</span></button>
+        <div class="flex items-center gap-2">
+          <button hx-get="/partials/folder-tree?refresh=1" hx-target="#folder-tree" hx-swap="innerHTML"
+            class="text-gray-400 hover:text-blue-600 leading-none" title="Ordner neu von HeyGen einlesen"><span class="material-symbols-rounded">refresh</span></button>
+          <button
+            onclick="document.getElementById('new-root-folder').classList.toggle('hidden')"
+            class="text-gray-400 hover:text-blue-600 leading-none" title="Neuen Ordner erstellen"><span class="material-symbols-rounded">create_new_folder</span></button>
+        </div>
       </div>
 
       <!-- Inline form: new root folder -->
@@ -31,11 +35,12 @@
           class="w-full rounded-lg border border-gray-300 pl-7 pr-2 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
       </div>
 
-      <!-- Folder tree — wird nachgeladen, damit die Seite sofort erscheint
-           (der vollständige HeyGen-Baum braucht beim ersten Mal einige Sekunden) -->
+      <!-- Folder tree — wird nachgeladen und während des Abgleichs mit HeyGen
+           erneuert; aufgeklappte Ordner bleiben dabei offen -->
       <nav>
         <ul id="folder-tree" class="space-y-0.5"
-          hx-get="/partials/folder-tree" hx-trigger="load" hx-swap="innerHTML">
+          hx-get="/partials/folder-tree" hx-trigger="load" hx-swap="innerHTML"
+          hx-on::before-swap="rememberFolderTree()" hx-on::after-swap="restoreFolderTree()">
           <li class="flex items-center gap-2 px-2 py-1.5 text-sm text-gray-400">
             <span class="material-symbols-rounded animate-spin" style="font-size:16px">progress_activity</span>
             Ordner werden geladen…
@@ -74,6 +79,38 @@
 <div id="modal"></div>
 
 <script>
+// ── Zustand des Ordnerbaums über ein Neuladen hinweg erhalten ──
+var folderTreeState = null;
+
+function rememberFolderTree() {
+  const tree = document.getElementById("folder-tree");
+  folderTreeState = {
+    scrollTop: tree.closest("aside").scrollTop,
+    open: [...tree.querySelectorAll("li[data-tree-item] > ul:not(.hidden)")]
+      .map((ul) => ul.parentElement.dataset.id),
+  };
+}
+
+function restoreFolderTree() {
+  if (!folderTreeState) return; // HTMX meldet das Ereignis je eingefügtem Element
+  const { open, scrollTop } = folderTreeState;
+  folderTreeState = null;
+
+  const tree = document.getElementById("folder-tree");
+  const query = document.getElementById("folder-search").value;
+  if (query.trim()) {
+    filterFolderTree(query);
+  } else {
+    const ids = new Set(open);
+    tree.querySelectorAll("li[data-tree-item]").forEach((li) => {
+      if (!ids.has(li.dataset.id)) return;
+      li.querySelector("ul")?.classList.remove("hidden");
+      li.querySelector(".tree-chevron")?.classList.add("rotate-90");
+    });
+  }
+  tree.closest("aside").scrollTop = scrollTop;
+}
+
 // ── Ordnerbaum filtern (Treffer + Vorfahren zeigen, Pfade aufklappen) ──
 function filterFolderTree(query) {
   const q = query.trim().toLowerCase();
